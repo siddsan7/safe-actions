@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "safe-actions-spike": {
+      "command": "spike/.venv/Scripts/python.exe",
+      "args": ["spike/elicit_server.py"]
+    }
+  }
+}
