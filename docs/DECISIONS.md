@@ -42,3 +42,17 @@ Template:
 - **Decided by:** Agent (within the plan's rule), on evidence from Siddharth's manual test in Claude Code.
 - **Evidence / links:** `spike/elicit_server.py`, `spike/test_client.py`; Siddharth's session output, 2026-12-03.
 - **Supersedes / superseded by:** none.
+
+## D-002: Scaffold choices (2026-12-03)
+- **Context:** Milestone 1 needed concrete tooling choices the plan leaves open.
+- **Decision:**
+  - Build backend `hatchling`, `src/` layout, `py.typed` included.
+  - Dev tools (ruff, pyright, pytest, hypothesis) in a `dev` dependency group; `uv sync` installs them.
+  - Lint rules: E, F, I, B, UP, SIM, BLE (the last bans blind `except Exception`).
+  - CI runs on Linux and Windows, each with Python 3.11 and 3.13 (the oldest supported and a recent one), with the `mcp` extra installed.
+  - CI actions pinned to exact release tags (`actions/checkout` v7.0.1, `astral-sh/setup-uv` v10.4.1).
+  - `NOTICE` names "the safe-actions authors" rather than a person's name.
+  - The milestone 0 `spike/` folder is deleted here; its findings live in D-001.
+- **Why:** smallest setup that meets the plan's tooling rules.
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.
