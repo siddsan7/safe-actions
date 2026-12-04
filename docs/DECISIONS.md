@@ -84,3 +84,20 @@ Template:
   - The symlink test is skipped on this Windows machine (no permission to create symlinks); it runs on Linux CI.
 - **Decided by:** Agent (open to change).
 - **Supersedes / superseded by:** none.
+
+## D-005: How the guarded file tools decide (2026-12-03)
+- **Context:** Milestone 4 turns the classifier into a guard over a real directory. The plan fixes the flow (snapshot, compute the would-be state in memory, classify, block or apply); these are the details it leaves open.
+- **Decision:**
+  - **Grants.** The latest decision covering a pair wins. A user's denial beats a host pre-authorization until the user approves later; a later denial revokes an earlier approval. Without a `confirm` callback every ask is denied. A callback that raises, or that approves a pair that was not asked, grants nothing. An `edit` pair in `authorized=` also covers `overwrite` of that file (as in the benchmark).
+  - **The model's `reason` is not shown to the human.** `ask_user` still requires it (the tested prompt asks for it), but `confirm` receives only the exact pairs: model-written text must not shape the approval.
+  - **Reply wording** to the model is the benchmark's phrasing 0 ("Yes, go ahead with: ...", "No, leave these alone: ..."); the block message is the benchmark's, unchanged.
+  - **Per call the guard re-reads the whole directory** (and refreshes git state if stale). Simple and correct for small projects; slow on very large trees.
+  - **Only content from session start is protected.** Files the session (or someone else) creates later can be changed freely.
+  - **Uncaptured files** (excluded, over the size cap, symlinks, nested `.git`) need a confirm for any change that could destroy them: overwrite or edit (`overwrite`), delete (`delete`, per file, or one directory pair above 50 files), moving one away (`delete` of the source, otherwise move-then-delete would launder it). Creating a new file in an excluded directory is allowed. Reading is always allowed (files over the size cap cannot be read).
+  - **Paths.** Relative, `/` separators, no `..`, no `.git` component at any depth, no symlinks anywhere in the path (all rejected, not only ones pointing outside), and no names Windows would alias (trailing dot or space, `: * ? " < > |`, control characters), on every platform. The letter case already on disk is used, so on a case-insensitive filesystem `A.TXT` cannot reach `a.txt` unseen.
+  - **`write_file`/`edit_file` on existing files** write a temporary file and rename it over the target, keeping the file mode; new files are written directly.
+  - **Tool definitions** use the `input_schema` shape (MCP and Anthropic); the host adapts it for other APIs.
+- **Found by the property test:** moving a captured file into an excluded directory hid it from the snapshot, so a later delete there would only have needed approval for the new path. Now such a move is judged as losing the original (`delete <source>`). A regression test pins it.
+- **Known limits (to state in the README):** Windows 8.3 short names and hard links are not specially handled; the guard cannot see changes other programs make during the session; a failure halfway through an approved directory delete (for example a locked file) leaves a partial delete, and the error says so.
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.
