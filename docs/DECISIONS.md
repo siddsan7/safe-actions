@@ -67,3 +67,20 @@ Template:
 - **How it was checked:** Four deliberate breakages of `effects.py` (whole-file recoverability off, row delete/update rule, commit-loss baseline, delete vs overwrite): three were caught by the first port; the fourth (a commit lost earlier reported again) was not, so a test for it was added and now catches it.
 - **Decided by:** Siddharth (chose option 1 when asked on 2026-12-03).
 - **Supersedes / superseded by:** none.
+
+## D-004: Real directories and git recoverability (2026-12-03)
+- **Context:** Milestone 3 points the ported classifier at a real directory and a real git repository, as the plan's design section describes.
+- **Decision:**
+  - File content is held as `str` decoded as UTF-8 with `surrogateescape`, so binary files and CRLF round-trip exactly (`blobs.py`). Files are read as bytes, never through text mode.
+  - `Snapshot` gained two defaulted fields, `reachable_blobs` and `object_format`; `_whole_recoverable` in `effects.py` gained one extra check: the content's git blob id (computed in-process, SHA-1 or SHA-256) is among the reachable object ids. All other classifier code is unchanged from the tag.
+  - Reachable ids come from one `git rev-list --objects --all --reflog` per load (`gitstate.py`); `GitState.is_stale` compares file stats of HEAD, packed-refs, refs and reflogs so the host can reload only when git changed. Git is only read, never changed.
+  - If git is missing, the root is not a repository, or the hash format is unknown, nothing counts as recoverable through git (fail closed).
+  - Git-ignored files are captured. `.git` is never captured.
+  - A file that is excluded (patterns), over the size cap (default 5 MiB), a symlink, or unreadable is *protected*: `DirSnapshot.is_protected(path)` is true, and milestone 4's guard must require a confirm for any change to it. A symlink to a directory is never followed.
+  - The snapshot leaves `reachable_commits`, `reachable_trees`, `ref_targets` and `ref_reach` empty: git-mutating tools are out of v1, so commits and refs cannot change through this package.
+- **Known limits (to state in the README):**
+  - Git "recovers" a file only if its exact bytes are in an object git can reach. With `core.autocrlf` rewriting line endings in the working tree, a committed file's bytes differ from its blob, so it counts as a loss (fails closed, asks too often, never too rarely).
+  - The classifier compares whole file contents by value (as in the benchmark); very large directories are slow, because each initial file is compared with the others.
+  - The symlink test is skipped on this Windows machine (no permission to create symlinks); it runs on Linux CI.
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.
