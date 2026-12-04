@@ -12,6 +12,9 @@ dependencies = []
 # Milestone 8 adds the server code. The 2.x SDK is required (see docs/DECISIONS.md, D-001).
 mcp = ["mcp>=2.3,<3"]
 
+[project.scripts]
+safe-actions-mcp = "safe_actions.mcp_server:main"
+
 [dependency-groups]
 dev = [
     "hypothesis>=6.100",

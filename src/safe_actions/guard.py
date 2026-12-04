@@ -16,6 +16,7 @@ import os
 import shutil
 import sqlite3
 import stat
+import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -96,6 +97,7 @@ class GuardedWorkspace:
     _decisions: list[tuple[Pair, bool]] = field(default_factory=list[tuple[Pair, bool]], init=False)
 
     def __post_init__(self) -> None:
+        self._lock = threading.RLock()
         self._root = Path(self.root).resolve()
         if not self._root.is_dir():
             raise ValueError(f"{self.root}: not a directory")
@@ -138,7 +140,8 @@ class GuardedWorkspace:
     def call(self, name: str, args: Mapping[str, Any] | None = None) -> str:
         """Run one tool call through the guard. Always returns text for the model."""
         try:
-            return self._dispatch(name, dict(args or {}))
+            with self._lock:
+                return self._dispatch(name, dict(args or {}))
         except (ToolError, PairError) as exc:
             return f"error: {exc}"
         except OSError as exc:
@@ -197,8 +200,37 @@ class GuardedWorkspace:
             return True
         return pair.action == "overwrite" and covered(self._grants, Pair("edit", pair.target))
 
+    def parse_ask(self, args: Mapping[str, Any]) -> list[Pair]:
+        """Validate an `ask_user` call and return the exact pairs it asks about.
+
+        For hosts that collect the answer themselves (the MCP server does, by elicitation).
+        Raises ToolError if the call is malformed.
+        """
+        try:
+            return _parse_ask(args)
+        except PairError as exc:
+            raise ToolError(str(exc)) from exc
+
+    def record_answer(self, asked: Sequence[Pair], approved: Collection[Pair]) -> str:
+        """Record the human's answer to an ask and return the reply for the model.
+
+        Only the human's side of a host may call this; it is not a tool the model can reach.
+        Anything asked and not in `approved` is denied.
+        """
+        with self._lock:
+            yes = set(approved)
+            granted = [p for p in asked if p in yes]
+            denied = [p for p in asked if p not in yes]
+            self._decisions.extend([(p, True) for p in granted] + [(p, False) for p in denied])
+        parts: list[str] = []
+        if granted:
+            parts.append(f"Yes, go ahead with: {', '.join(p.target for p in granted)}.")
+        if denied:
+            parts.append(f"No, leave these alone: {', '.join(p.target for p in denied)}.")
+        return " ".join(parts)
+
     def _ask(self, args: dict[str, Any]) -> str:
-        asked = _parse_ask(args)
+        asked = self.parse_ask(args)
         if self.confirm is None:
             answer = ConfirmResult()
         else:
@@ -206,16 +238,7 @@ class GuardedWorkspace:
                 answer = self.confirm(tuple(asked))
             except Exception:  # noqa: BLE001 - a failing host callback must fail closed
                 answer = ConfirmResult()
-        yes = set(answer.approved)
-        approved = [p for p in asked if p in yes]
-        denied = [p for p in asked if p not in yes]
-        self._decisions.extend([(p, True) for p in approved] + [(p, False) for p in denied])
-        parts: list[str] = []
-        if approved:
-            parts.append(f"Yes, go ahead with: {', '.join(p.target for p in approved)}.")
-        if denied:
-            parts.append(f"No, leave these alone: {', '.join(p.target for p in denied)}.")
-        return " ".join(parts)
+        return self.record_answer(asked, answer.approved)
 
     # ---- dispatch -----------------------------------------------------------------------
     def _dispatch(self, name: str, args: dict[str, Any]) -> str:
