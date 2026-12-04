@@ -44,8 +44,10 @@ SQLite file. Its checks (all in CI, Linux and Windows):
 ## What was and was not tested
 
 Tested: the guard, classifier, SQLite guard, report and MCP server (automated tests); the tested
-prompt's hash against the benchmark's; Claude Code's approval question (a hand test of the
-mechanism, D-001). A full recorded Claude Code session with this server: *pending*.
+prompt's hash against the benchmark's; one live Claude Code session with this server
+([docs/live-session.md](docs/live-session.md)): a delete blocked, the approval question answered
+per target by a human (yes, no, no), the model not retrying, and the report matching the disk.
+That is one run, one model and one client.
 
 **Not tested:**
 - **`prompts/general.md` has never been run through the benchmark or any model.** Only `tested.md`
