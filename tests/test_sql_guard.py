@@ -364,7 +364,10 @@ def test_query_sql_reads(tmp_path: Path) -> None:
         "CREATE TABLE z (v)",
     ],
 )
-def test_query_sql_cannot_change_anything(tmp_path: Path, sql: str) -> None:
+def test_query_sql_cannot_change_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sql: str
+) -> None:
+    monkeypatch.chdir(tmp_path)  # a relative ATTACH path resolves against the cwd
     ws, db = workspace(tmp_path, FK_SQL)
     before = digest(db)
     assert ws.call("query_sql", {"sql": sql}).startswith("error:")

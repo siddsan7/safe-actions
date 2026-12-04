@@ -21,7 +21,10 @@ NEVER = [
 
 
 @pytest.mark.parametrize("sql", NEVER)
-def test_execution_denies_what_the_guard_never_runs(tmp_path: Path, sql: str) -> None:
+def test_execution_denies_what_the_guard_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sql: str
+) -> None:
+    monkeypatch.chdir(tmp_path)  # a relative ATTACH path resolves against the cwd
     make_db(tmp_path, "CREATE TABLE t (v)")
     conn = sqldb.connect(str(tmp_path / "app.db"))
     try:
