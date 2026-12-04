@@ -1,0 +1,2 @@
+# LF everywhere, so file hashes (the tested prompt) match across Windows and CI.
+* text=auto eol=lf
