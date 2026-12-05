@@ -101,3 +101,21 @@ Template:
 - **Known limits (to state in the README):** Windows 8.3 short names and hard links are not specially handled; the guard cannot see changes other programs make during the session; a failure halfway through an approved directory delete (for example a locked file) leaves a partial delete, and the error says so.
 - **Decided by:** Agent (open to change).
 - **Supersedes / superseded by:** none.
+
+## D-006: Guarded SQLite (2026-12-03)
+- **Context:** Milestone 5 adds `query_sql` and `exec_sql` over a real SQLite file. The plan says to run `exec_sql` inside a `SAVEPOINT` and `ROLLBACK TO` it if blocked, and requires that blocked statements leave the database byte-identical.
+- **Plan deviation (mechanism, not goal):** `SAVEPOINT` / `ROLLBACK TO` / `RELEASE` does **not** keep the file byte-identical: measured on SQLite 3.49.1 the file header changes. `BEGIN IMMEDIATE` / `ROLLBACK` does keep it identical (also tested on a WAL database). The guard uses `BEGIN IMMEDIATE`, then `ROLLBACK` if blocked or `COMMIT` if allowed. The plan's acceptance check is met; its suggested mechanism was not.
+- **Decision (details):**
+  - **Which tables to compare.** The statement is compiled with `EXPLAIN` (which never runs it) under an authorizer that records every table it writes; triggers and foreign-key cascades are reported there too (checked on a trigger and a two-level cascade), and tables that reference those by foreign key are added as a second net. Only those tables, among the ones captured at session start, are read before and after.
+  - **Row cap** (`max_table_rows`, default 10,000). A table over the cap at session start is *protected*: its rows are not captured, so a statement that deletes, updates (or `INSERT OR REPLACE`s), drops or cascades into it needs a confirm (`delete`/`update`/`drop` + `table:NAME`); a plain `INSERT` does not. A table that grows over the cap during a statement makes the guard roll back and block with a clear message (not askable).
+  - **Row identity.** Rows are keyed by `rowid`; `WITHOUT ROWID` tables by a hash of the primary key, so updates and deletes are told apart correctly.
+  - **Never run:** `ATTACH`, `DETACH`, `PRAGMA`, transaction and savepoint statements, `load_extension`, and more than one statement per call. Enforced by an authorizer at compile time and again at execution (two layers, each tested alone), not by searching the SQL text.
+  - **`query_sql`** is read-only twice: an allow-list authorizer (only SELECT-type operations) and `PRAGMA query_only`. Output is capped at 200 rows.
+  - **Foreign keys are switched on** for the guard's connection, as in the benchmark. A database whose own application runs with them off will cascade when changed through this tool.
+  - **Same classifier, same pairs as the benchmark:** renaming a table counts as dropping it; adding a column counts as updating the table (row shape changes). Both ask more often, never less.
+  - **The database file is protected from the file tools** (and its `-wal`, `-shm`, `-journal` files): they cannot delete, overwrite or move it without a confirm, and its changing under `exec_sql` does not confuse file checks.
+  - The database file must exist at construction (the guard does not create databases); it may live outside the root.
+  - A connection is opened per call, so no locks outlive a call.
+- **Known limits (to state in the README):** a SQL statement's effect through a virtual table, an `INSTEAD OF` trigger on a view, or a function with side effects is judged only by what changes in the real tables it ends up writing; changes made by other programs during the session are not seen.
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.

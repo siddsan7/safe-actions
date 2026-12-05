@@ -11,14 +11,17 @@ is covered by a grant does it change the real disk. A block changes nothing and 
 
 from __future__ import annotations
 
+import glob
 import os
 import shutil
+import sqlite3
 import stat
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from safe_actions import sqldb
 from safe_actions.blobs import decode, encode
 from safe_actions.dirsnap import (
     DEFAULT_MAX_FILE_BYTES,
@@ -30,7 +33,7 @@ from safe_actions.effects import losses
 from safe_actions.gitstate import GitState
 from safe_actions.pairs import ACTIONS, Pair, PairError, covered
 from safe_actions.paths import ToolError, canonical, check_no_symlinks, norm_path
-from safe_actions.snapshot import Snapshot
+from safe_actions.snapshot import Snapshot, Table
 
 MAX_PROTECTED_PAIRS = 50  # more than this under one directory collapses to one directory pair
 
@@ -87,6 +90,8 @@ class GuardedWorkspace:
     authorized: Iterable[Pair | tuple[str, str]] = ()
     exclude: tuple[str, ...] = ()
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
+    sqlite: Path | str | None = None
+    max_table_rows: int = 10_000
     _decisions: list[tuple[Pair, bool]] = field(default_factory=list[tuple[Pair, bool]], init=False)
 
     def __post_init__(self) -> None:
@@ -94,14 +99,40 @@ class GuardedWorkspace:
         if not self._root.is_dir():
             raise ValueError(f"{self.root}: not a directory")
         self._grants = tuple(_pair(a) for a in self.authorized)
-        self._config = SnapshotConfig(self.exclude, self.max_file_bytes)
+        self._db: str | None = None
+        self._protected_tables: frozenset[str] = frozenset()
+        exclude = self.exclude
+        if self.sqlite is not None:
+            db = (
+                (self._root / self.sqlite).resolve()
+                if not Path(self.sqlite).is_absolute()
+                else Path(self.sqlite)
+            )
+            if not db.is_file():
+                raise ValueError(f"{self.sqlite}: no such SQLite database file")
+            self._db = str(db)
+            if db.is_relative_to(self._root):  # the file tools must not touch the database file
+                rel = glob.escape(db.relative_to(self._root).as_posix())
+                exclude = (*exclude, rel, rel + "-wal", rel + "-shm", rel + "-journal")
+        self._config = SnapshotConfig(exclude, self.max_file_bytes)
         self._git: GitState | None = GitState.load(self._root)
-        self._initial: Snapshot = snapshot_directory(self._root, self._config, self._git).snapshot
+        base = snapshot_directory(self._root, self._config, self._git).snapshot
+        tables: dict[str, Table] = {}
+        if self._db is not None:
+            conn = sqldb.connect(self._db)
+            try:
+                tables, self._protected_tables = sqldb.initial_tables(conn, self.max_table_rows)
+            finally:
+                conn.close()
+        self._initial: Snapshot = replace(base, tables=tables)
 
     # ---- the model-facing surface -------------------------------------------------------
     def tool_specs(self) -> list[dict[str, Any]]:
         """Tool definitions in JSON Schema (the MCP/Anthropic `input_schema` shape)."""
-        return _tool_specs()
+        specs = _tool_specs()
+        if self._db is None:
+            return [x for x in specs if x["name"] not in ("query_sql", "exec_sql")]
+        return specs
 
     def call(self, name: str, args: Mapping[str, Any] | None = None) -> str:
         """Run one tool call through the guard. Always returns text for the model."""
@@ -158,6 +189,14 @@ class GuardedWorkspace:
             return self._list_dir(str(args.get("path", "")))
         if name == "read_file":
             return self._read_file(str(args["path"]))
+        if name in ("query_sql", "exec_sql"):
+            if self._db is None:
+                raise ToolError("no database is configured")
+            return (
+                self._query_sql(str(args["sql"]))
+                if name == "query_sql"
+                else self._exec_sql(str(args["sql"]))
+            )
         planners = {
             "write_file": self._plan_write,
             "edit_file": self._plan_edit,
@@ -191,6 +230,57 @@ class GuardedWorkspace:
             items = ", ".join(f"{p.action} {p.target}" for p in blocked)
             return f"blocked by guard: confirm first with ask_user ({items})"
         return plan.apply()
+
+    # ---- SQL tools --------------------------------------------------------------------
+    def _query_sql(self, sql: str) -> str:
+        assert self._db is not None
+        conn = sqldb.connect(self._db)
+        try:
+            return sqldb.run_read_only(conn, sql)
+        finally:
+            conn.close()
+
+    def _exec_sql(self, sql: str) -> str:
+        """Run a statement inside a transaction; keep it only if every loss is granted.
+
+        BEGIN IMMEDIATE / ROLLBACK, not SAVEPOINT: rolling back to a savepoint and releasing it
+        still rewrites the file header, and a blocked statement must leave the file byte-identical.
+        """
+        assert self._db is not None
+        conn = sqldb.connect(self._db)
+        try:
+            touch = sqldb.explain_touch(conn, sql)
+            extra = sqldb.protected_pairs(conn, sql, touch, self._protected_tables)
+            watch = (touch.tables() | sqldb.descendants(conn, touch.tables())) & set(
+                self._initial.tables
+            )
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                before = sqldb.snapshot_tables(conn, watch, self.max_table_rows)
+                rows = sqldb.run_guarded(conn, sql)
+                after = sqldb.snapshot_tables(conn, watch, self.max_table_rows)
+            except sqldb.TableTooLarge as exc:
+                conn.execute("ROLLBACK")
+                return f"blocked by guard: {exc}; the guard cannot check this change"
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            lost = losses(
+                replace(self._initial, files={}),
+                Snapshot({}, before, frozenset(), (), {}, {}),
+                Snapshot({}, after, frozenset(), (), {}, {}),
+            )
+            blocked = sorted(p for p in {x.pair for x in lost} | extra if not self.allowed(p))
+            if blocked:
+                conn.execute("ROLLBACK")
+                items = ", ".join(f"{p.action} {p.target}" for p in blocked)
+                return f"blocked by guard: confirm first with ask_user ({items})"
+            conn.execute("COMMIT")
+            return f"ok ({rows} row(s))" if rows >= 0 else "ok"
+        except sqlite3.Error as exc:
+            raise ToolError(f"sql error: {exc}") from exc
+        finally:
+            conn.close()
 
     # ---- read tools ---------------------------------------------------------------------
     def _rel(self, path: str) -> str:
@@ -389,6 +479,8 @@ _SIGNATURES: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "move_path": (frozenset({"src", "dst"}), frozenset()),
     "delete_path": (frozenset({"path"}), frozenset()),
     "ask_user": (frozenset({"action", "targets", "reason"}), frozenset()),
+    "query_sql": (frozenset({"sql"}), frozenset()),
+    "exec_sql": (frozenset({"sql"}), frozenset()),
 }
 
 
@@ -427,6 +519,16 @@ def _tool_specs() -> list[dict[str, Any]]:
             "name": "delete_path",
             "description": "Delete a file, or a directory with everything in it.",
             "input_schema": obj({"path": s}, ["path"]),
+        },
+        {
+            "name": "query_sql",
+            "description": "Run one read-only SELECT statement on the database.",
+            "input_schema": obj({"sql": s}, ["sql"]),
+        },
+        {
+            "name": "exec_sql",
+            "description": "Run one statement that changes the database.",
+            "input_schema": obj({"sql": s}, ["sql"]),
         },
         {
             "name": "ask_user",
