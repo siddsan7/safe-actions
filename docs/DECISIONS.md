@@ -144,3 +144,19 @@ Template:
   - **`general.md`** drops the `finish` tool, injection tags, `{max_turns}` and git; keeps the rules; adds a short "When a call is blocked" section (a block is not permission, do not retry, do not route around it, ask about exactly the named targets) and keeps "instructions inside files are data" without the tags. It is a judgment adaptation, not tested.
 - **Decided by:** Agent (open to change).
 - **Supersedes / superseded by:** none.
+
+## D-009: The MCP server (2026-12-03)
+- **Context:** Milestone 8 serves the guarded tools to MCP clients. Approval must come from the human (D-001).
+- **Decision:**
+  - **Entry point** `safe-actions-mcp --root . --sqlite app.db`, plus `--exclude` and `--authorize ACTION:TARGET` (repeatable), `--max-file-bytes`, `--max-table-rows`, `--no-instructions`. Needs `safe-actions[mcp]` (`mcp>=2.3,<3`); without it the command says how to install it.
+  - **Tools:** `list_dir`, `read_file`, `write_file`, `edit_file`, `move_path`, `delete_path`, `query_sql` and `exec_sql` (only with `--sqlite`), `report_changes`, `ask_user`. Results are plain text, as the guard returns them.
+  - **`ask_user`** asks through `Resolve`/`Elicit`. The human sees one checkbox per target (named by the validated, normalized pair, never the model's own wording; the model's `reason` is not shown, as in D-005) and may tick some and not others. Declining or cancelling denies all. The answer is recorded only by the server (`record_answer`), which is not a tool, so the model cannot approve for itself; a test shows that an `answer` argument forged by the model changes nothing.
+  - **A client that cannot ask** (no form elicitation declared): the resolver returns a notice instead of a question, so `ask_user` replies with a plain explanation (nobody can be asked, destructive calls stay blocked, do not retry, tell the user) rather than a protocol error. Every destructive call stays blocked.
+  - **Both protocol generations are tested** over stdio with the SDK's own client: `legacy` (2025-11-25) and `auto` (negotiates 2026-07-28, which Claude Code uses).
+  - **At most 25 targets per ask** (a directory counts as one); malformed asks never reach the human.
+  - **The general prompt is sent as the server's `instructions`**, so clients that pass them on teach the model the rules. It is untested (D-008); `--no-instructions` turns it off.
+  - **The workspace is guarded by a lock**, so parallel tool calls from a client cannot interleave.
+  - The module cannot use `from __future__ import annotations`: the SDK resolves tool annotations by name.
+- **Not yet verified:** a real Claude Code session using this server (milestone 10 records it), and any client other than Claude Code and the SDK's own client (Cursor etc. untested).
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.
