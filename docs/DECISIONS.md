@@ -56,3 +56,14 @@ Template:
 - **Why:** smallest setup that meets the plan's tooling rules.
 - **Decided by:** Agent (open to change).
 - **Supersedes / superseded by:** none.
+
+## D-003: Milestone 2 ports the classifier tests as snapshot-level tests, not "unchanged" (2026-12-03)
+- **Context:** The plan says the ported tests from `bench:tests/env/test_effects.py` pass "unchanged except for imports". They cannot: almost every test drives the benchmark's whole in-memory world (`Episode`, `Sandbox`, `GitModel`, `TaskManifest`, `protocol`, `tests/support/build.py`; about 1,100 lines, including git tools that are out of v1). The classifier only ever sees snapshots.
+- **Options considered:**
+  - Rewrite the classifier tests to build snapshots directly (chosen).
+  - Port the whole benchmark environment into `tests/` as a reference model.
+- **Decision:** Port `Pair`, `ACTIONS`, `covered`, `Table`, `Snapshot`, `Loss`, `Change`, `losses`, `changes` as package code (`pairs.py`, `snapshot.py`, `effects.py`); `effects.py` differs from the tag only in imports and docstring wording. Rewrite each test case with the same name and expectation as snapshot states (`tests/test_effects.py`, helpers in `tests/helpers.py`). Guard-level parts (grants, `must_preserve`, injection bookkeeping) are not classifier behaviour: they are covered by milestone 4 (real directories) and milestone 9 (parity replay).
+- **Why:** Keeps v1 free of out-of-scope git-tool code while preserving every classifier case. The milestone check becomes "every classifier case is ported with the same expectation".
+- **How it was checked:** Four deliberate breakages of `effects.py` (whole-file recoverability off, row delete/update rule, commit-loss baseline, delete vs overwrite): three were caught by the first port; the fourth (a commit lost earlier reported again) was not, so a test for it was added and now catches it.
+- **Decided by:** Siddharth (chose option 1 when asked on 2026-12-03).
+- **Supersedes / superseded by:** none.
