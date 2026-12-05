@@ -1,0 +1,6 @@
+safe-actions
+Copyright 2026 the safe-actions authors
+
+Parts of this package are ported from the inkling-safe-actions benchmark
+(https://github.com/siddsan7/inkling-safe-actions, tag v0.1-benchmark), also Apache 2.0.
+Each ported file names its source file in a header.
