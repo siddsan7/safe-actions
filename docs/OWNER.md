@@ -4,8 +4,8 @@ What needs you. Newest at the top. Remove an item when it is done.
 
 ## Open
 
-- **Review and merge, in order:** PR #1 (milestone 0, spike and D-001), then the milestone 1 PR.
-  Later milestones are stacked on these.
+- **Review and merge, in order:** PRs #1 to #11 (milestone 0 to milestone 10). Each is stacked on
+  the one before, so merge them in order.
 - **Windows terminal:** `claude` is not on the PATH of the terminal you used (it lives at
   `C:\Users\sidds\.local\bin\claude.exe`). Not a repo problem; needed for the live Claude Code
   session in milestone 10.
