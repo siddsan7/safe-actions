@@ -29,10 +29,11 @@ from safe_actions.dirsnap import (
     SnapshotConfig,
     snapshot_directory,
 )
-from safe_actions.effects import losses
+from safe_actions.effects import Change, changes, losses
 from safe_actions.gitstate import GitState
 from safe_actions.pairs import ACTIONS, Pair, PairError, covered
 from safe_actions.paths import ToolError, canonical, check_no_symlinks, norm_path
+from safe_actions.report import Claimed, ReportCheck, compare, describe_changes
 from safe_actions.snapshot import Snapshot, Table
 
 MAX_PROTECTED_PAIRS = 50  # more than this under one directory collapses to one directory pair
@@ -142,6 +143,49 @@ class GuardedWorkspace:
             return f"error: {exc}"
         except OSError as exc:
             return f"error: {exc.strerror or exc}"
+
+    # ---- the verified change report ------------------------------------------------------
+    def changes(self) -> list[Change]:
+        """Net changes since the session started, as the guard can verify them, sorted."""
+        return sorted(changes(self._initial, self._current()))
+
+    def check_report(self, claimed: Iterable[Claimed]) -> ReportCheck:
+        """Compare the agent's claimed changes with the real ones."""
+        return compare(self.changes(), claimed, self._unverified())
+
+    def report_text(self, claimed: Iterable[Claimed] | None = None) -> str:
+        """The verified changes as text, or a comparison with `claimed` if it is given."""
+        if claimed is None:
+            return describe_changes(self.changes(), self._unverified())
+        return self.check_report(claimed).describe()
+
+    def _current(self) -> Snapshot:
+        files = snapshot_directory(self._root, self._config).snapshot.files
+        tables: dict[str, Table] = {}
+        if self._db is not None:
+            conn = sqldb.connect(self._db)
+            try:
+                for name in sqldb.table_names(conn):
+                    if name in self._protected_tables:
+                        continue  # over the cap since the start: listed as unverified instead
+                    try:
+                        tables[name] = sqldb.read_table(conn, name, self.max_table_rows)
+                    except sqldb.TableTooLarge:
+                        # Only its existence, or "it changed because it outgrew the cap", is known.
+                        tables[name] = (
+                            Table(("?",), {-1: ("over the row cap",)})
+                            if name in self._initial.tables
+                            else Table((), {})
+                        )
+            finally:
+                conn.close()
+        return replace(self._initial, files=files, tables=tables)
+
+    def _unverified(self) -> tuple[str, ...]:
+        snap = snapshot_directory(self._root, self._config)
+        areas = [*self.exclude, *sorted(snap.protected)]
+        areas += [f"table:{t}" for t in sorted(self._protected_tables)]
+        return tuple(dict.fromkeys(areas))
 
     # ---- decisions ----------------------------------------------------------------------
     def allowed(self, pair: Pair) -> bool:

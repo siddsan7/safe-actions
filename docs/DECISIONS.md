@@ -119,3 +119,16 @@ Template:
 - **Known limits (to state in the README):** a SQL statement's effect through a virtual table, an `INSTEAD OF` trigger on a view, or a function with side effects is judged only by what changes in the real tables it ends up writing; changes made by other programs during the session are not seen.
 - **Decided by:** Agent (open to change).
 - **Supersedes / superseded by:** none.
+
+## D-007: The change report and its check (2026-12-03)
+- **Context:** Milestone 6 adds `changes()` and `check_report(claimed)` so an agent's own "here is what I did" can be checked against facts.
+- **Decision:**
+  - `ws.changes()` is the ported `changes()` run between the session-start snapshot and a fresh read of the directory and database (so it also sees changes made outside the guard). Each entry is `create`, `edit` or `delete` of a file path or `table:NAME`, sorted. A deleted directory is listed file by file, a move is a delete plus a create, and a file created and removed within the session, or deleted and restored byte for byte, is no change.
+  - `ws.check_report(claimed)` returns `ReportCheck(missing, extra, unverified)`: `missing` really happened and was not claimed; `extra` was claimed and did not happen. A claim item may be a `Change`, an `(action, target)` pair, or a `{"action", "target"}` object (the shape a model's JSON gives). Paths are normalized (`./a.txt` is `a.txt`); a directory in a claim does not stand for its files; anything malformed raises `ValueError`.
+  - `ws.report_text(claimed=None)` is the text the MCP `report_changes` tool will return: the verified list, or the comparison with the claim.
+  - **What it cannot see is said, not hidden.** Excluded paths, over-size files, symlinks and over-cap tables are listed as `unverified` in the report (the database file's own automatic exclusions are not, since its tables are covered).
+  - A table over the cap at session start is listed as unverified; a table that outgrows the cap during the session is reported as edited; a new table over the cap is reported as created.
+  - Git refs are not reported: git is not changed by these tools.
+- **Found by the tests:** an over-cap table was first reported as newly created; fixed.
+- **Decided by:** Agent (open to change).
+- **Supersedes / superseded by:** none.
